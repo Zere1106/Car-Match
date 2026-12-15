@@ -5,7 +5,8 @@ using UnityEngine;
 namespace CarMatch.UnityView
 {
     /// <summary>
-    /// Visual representation and smooth motion controller for a single car on the board or in the tray.
+    /// Visual representation and smooth motion controller for a single 3D car on the board or in the tray.
+    /// Uses a single shared low-poly car mesh (Low_Poly_Vehicles_car01) for all cars to keep the build lightweight.
     /// </summary>
     public class CarView : MonoBehaviour
     {
@@ -16,8 +17,10 @@ namespace CarMatch.UnityView
         public bool IsRevealed { get; private set; }
         public bool IsBusy { get; set; }
 
-        private Renderer _bodyRenderer;
-        private Renderer _cabinRenderer;
+        private static GameObject _sharedCarPrefab;
+        private static bool _prefabSearched;
+
+        private Renderer[] _renderers;
         private TextMesh _label;
         private Color _baseColor;
         private Vector3 _restPos;
@@ -74,44 +77,83 @@ namespace CarMatch.UnityView
 
         private void BuildMesh(CarRuntime data, float cellSize)
         {
+            if (!_prefabSearched)
+            {
+                _prefabSearched = true;
+                _sharedCarPrefab = Resources.Load<GameObject>("Models/Low_Poly_Vehicles_car01");
+            }
+
+            float targetWidth = cellSize * 0.72f;
+            float targetLength = cellSize * (data.Length > 1 ? 1.72f : 0.86f);
+            float labelY = cellSize * 0.62f;
+
+            // Rotate root around Y so local +Z points in the car's movement direction
+            float yaw = GetYawForDirection(data.Dir);
+            var visualPivot = new GameObject("VisualPivot");
+            visualPivot.transform.SetParent(transform, false);
+            visualPivot.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+
+            if (_sharedCarPrefab != null)
+            {
+                var model = Instantiate(_sharedCarPrefab, visualPivot.transform, false);
+                model.name = "CarModel";
+                // Remove any colliders inside the FBX so raycasts hit our clean root BoxCollider
+                foreach (var c in model.GetComponentsInChildren<Collider>())
+                    Destroy(c);
+
+                _renderers = model.GetComponentsInChildren<Renderer>();
+                if (_renderers.Length > 0)
+                {
+                    Bounds b = _renderers[0].bounds;
+                    for (int i = 1; i < _renderers.Length; i++)
+                        b.Encapsulate(_renderers[i].bounds);
+
+                    float sx = b.size.x > 0.001f ? targetWidth / b.size.x : 1f;
+                    float sz = b.size.z > 0.001f ? targetLength / b.size.z : 1f;
+                    float sy = Mathf.Min(sx, sz);
+                    model.transform.localScale = new Vector3(sx, sy, sz);
+
+                    // Re-center horizontally and sit cleanly on Y = 0
+                    Bounds scaledBounds = _renderers[0].bounds;
+                    for (int i = 1; i < _renderers.Length; i++)
+                        scaledBounds.Encapsulate(_renderers[i].bounds);
+
+                    Vector3 offset = transform.position - scaledBounds.center;
+                    offset.y = -scaledBounds.min.y + transform.position.y;
+                    model.transform.position += offset;
+                    labelY = scaledBounds.size.y + 0.16f;
+                }
+            }
+            else
+            {
+                // Fallback primitive if model asset is missing
+                var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                body.transform.SetParent(visualPivot.transform, false);
+                body.transform.localPosition = new Vector3(0f, cellSize * 0.2f, 0f);
+                body.transform.localScale = new Vector3(targetWidth, cellSize * 0.38f, targetLength);
+                Destroy(body.GetComponent<Collider>());
+                _renderers = new[] { body.GetComponent<Renderer>() };
+            }
+
+            // Root BoxCollider aligned in world axes for reliable raycasting
             bool vertical = data.Dir == Direction.Up || data.Dir == Direction.Down;
-            float w = vertical ? cellSize * 0.68f : cellSize * (data.Length > 1 ? 1.68f : 0.78f);
-            float d = vertical ? cellSize * (data.Length > 1 ? 1.68f : 0.78f) : cellSize * 0.68f;
-            float h = cellSize * 0.36f;
-
-            // Body
-            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.name = "Body";
-            body.transform.SetParent(transform, false);
-            body.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
-            body.transform.localScale = new Vector3(w, h, d);
-            _bodyRenderer = body.GetComponent<Renderer>();
-
-            // Collider on root for raycast
             var col = gameObject.AddComponent<BoxCollider>();
-            col.center = new Vector3(0f, h * 0.6f, 0f);
-            col.size = new Vector3(Mathf.Max(w, cellSize * 0.85f), h * 1.6f, Mathf.Max(d, cellSize * 0.85f));
-            Destroy(body.GetComponent<Collider>());
+            col.center = new Vector3(0f, cellSize * 0.32f, 0f);
+            col.size = new Vector3(
+                vertical ? Mathf.Max(targetWidth, cellSize * 0.85f) : targetLength,
+                cellSize * 0.7f,
+                vertical ? targetLength : Mathf.Max(targetWidth, cellSize * 0.85f));
 
-            // Cabin
-            var cabin = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            cabin.name = "Cabin";
-            cabin.transform.SetParent(transform, false);
-            cabin.transform.localPosition = new Vector3(0f, h + h * 0.25f, 0f);
-            cabin.transform.localScale = new Vector3(w * 0.74f, h * 0.5f, d * 0.62f);
-            Destroy(cabin.GetComponent<Collider>());
-            _cabinRenderer = cabin.GetComponent<Renderer>();
-
-            // Direction Arrow / Mystery "?" text on top
+            // Direction Arrow / Mystery "?" floating clearly above the car roof
             var labelGo = new GameObject("ArrowLabel");
             labelGo.transform.SetParent(transform, false);
-            labelGo.transform.localPosition = new Vector3(0f, h * 1.55f, 0f);
+            labelGo.transform.localPosition = new Vector3(0f, labelY, 0f);
             labelGo.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
             _label = labelGo.AddComponent<TextMesh>();
             _label.alignment = TextAlignment.Center;
             _label.anchor = TextAnchor.MiddleCenter;
             _label.fontSize = 36;
-            _label.characterSize = 0.14f;
+            _label.characterSize = 0.13f;
             _label.fontStyle = FontStyle.Bold;
             _label.color = Color.white;
         }
@@ -119,8 +161,17 @@ namespace CarMatch.UnityView
         private void ApplyColorVisual()
         {
             Color c = IsRevealed ? _baseColor : MysteryColor;
-            if (_bodyRenderer != null) _bodyRenderer.material.color = c;
-            if (_cabinRenderer != null) _cabinRenderer.material.color = Color.Lerp(c, Color.white, 0.28f);
+            if (_renderers != null)
+            {
+                foreach (var r in _renderers)
+                {
+                    if (r == null) continue;
+                    foreach (var mat in r.materials)
+                    {
+                        mat.color = c;
+                    }
+                }
+            }
             if (_label != null)
             {
                 _label.text = IsRevealed ? GetArrowGlyph(Dir) : "?";
@@ -144,7 +195,6 @@ namespace CarMatch.UnityView
 
         private IEnumerator DriveToTrayRoutine(Vector3 exitPoint, Vector3 trayPoint, float trayScale, System.Action onArrived)
         {
-            // Phase 1: drive out to board edge
             Vector3 start = transform.position;
             float dist = Vector3.Distance(start, exitPoint);
             float driveDur = Mathf.Clamp(dist * 0.06f, 0.10f, 0.24f);
@@ -156,7 +206,6 @@ namespace CarMatch.UnityView
                 yield return null;
             }
 
-            // Phase 2: arc into tray slot
             Vector3 arcStart = transform.position;
             Vector3 startScale = transform.localScale;
             Vector3 endScale = Vector3.one * trayScale;
@@ -203,6 +252,18 @@ namespace CarMatch.UnityView
                 yield return null;
             }
             Destroy(gameObject);
+        }
+
+        private static float GetYawForDirection(Direction dir)
+        {
+            switch (dir)
+            {
+                case Direction.Up: return 0f;
+                case Direction.Right: return 90f;
+                case Direction.Down: return 180f;
+                case Direction.Left: return -90f;
+                default: return 0f;
+            }
         }
 
         private static string GetArrowGlyph(Direction dir)

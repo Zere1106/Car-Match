@@ -40,6 +40,8 @@ Mỗi màn chỉ thêm **đúng 1 yếu tố mới** để người chơi tự h
 - **Chơi trong Unity:** Mở project bằng Unity `6000.6.8f1`, mở bất kỳ scene nào (ví dụ `Assets/Scenes/SampleScene.unity`) và nhấn **Play** (`GameController` tự khởi tạo toàn bộ bàn chơi và UI).
 - **Kiểm tra toàn bộ màn (Level Solver):** Trên thanh menu Unity chọn `Tools -> Car Match -> Level Validator`.
 - **Thêm màn thứ 6 (không sửa code):** Tạo file `Assets/Resources/Levels/level_06.json` theo đúng cấu trúc `level_05.json`, game sẽ tự nạp thêm nút màn `6` trên thanh chọn màn.
-- **Tài nguyên sử dụng:** 100% tự dựng bằng Unity Primitives & Procedural Audio, không sử dụng asset bên thứ 3.
+- **Tài nguyên sử dụng:**
+  - Model xe 3D dùng chung duy nhất 1 file `Low_Poly_Vehicles_car01.fbx` (39 KB) từ gói miễn phí **3D Low Poly Car Game Asset Pack** của *Devil's Work.shop* (Ajay Karat — https://devilsworkshop.itch.io/3d-low-poly-car-game-asset-pack-vehicles-free, kèm `Assets/Resources/Models/License.txt`).
+  - Bàn cờ, khay chờ, UI và âm thanh (`ProceduralAudio.cs`) tự dựng bằng Unity Primitives & procedural audio.
 
 Xem nhật ký sử dụng AI tại [AI_LOG.md](AI_LOG.md).
