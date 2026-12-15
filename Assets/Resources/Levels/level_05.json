@@ -1,0 +1,43 @@
+{
+  "levelId": 5,
+  "title": "Grand Jam",
+  "hint": "Plan 3-4 moves ahead! Unlock inner lanes without jamming the 7-slot tray.",
+  "gridWidth": 6,
+  "gridHeight": 6,
+  "trayCapacity": 7,
+  "obstacles": [
+    { "x": 2, "y": 2, "type": "wall" },
+    { "x": 3, "y": 3, "type": "wall" }
+  ],
+  "cars": [
+    { "id": 1,  "x": 0, "y": 5, "dir": "Up",    "color": "Purple", "length": 1 },
+    { "id": 2,  "x": 1, "y": 5, "dir": "Up",    "color": "Orange", "length": 1 },
+    { "id": 3,  "x": 2, "y": 5, "dir": "Right", "color": "Yellow", "length": 2 },
+    { "id": 4,  "x": 4, "y": 5, "dir": "Up",    "color": "Green",  "length": 1 },
+    { "id": 5,  "x": 5, "y": 5, "dir": "Right", "color": "Red",    "length": 1 },
+
+    { "id": 6,  "x": 0, "y": 4, "dir": "Left",  "color": "Blue",   "length": 1 },
+    { "id": 7,  "x": 1, "y": 4, "dir": "Up",    "color": "Red",    "length": 1, "isMystery": true },
+    { "id": 8,  "x": 2, "y": 4, "dir": "Up",    "color": "Blue",   "length": 1 },
+    { "id": 9,  "x": 3, "y": 4, "dir": "Up",    "color": "Red",    "length": 1, "isMystery": true },
+    { "id": 10, "x": 4, "y": 4, "dir": "Right", "color": "Purple", "length": 2 },
+
+    { "id": 11, "x": 0, "y": 3, "dir": "Left",  "color": "Green",  "length": 1 },
+    { "id": 12, "x": 1, "y": 3, "dir": "Left",  "color": "Orange", "length": 1 },
+    { "id": 13, "x": 2, "y": 3, "dir": "Up",    "color": "Yellow", "length": 1, "isMystery": true },
+    { "id": 14, "x": 4, "y": 3, "dir": "Right", "color": "Blue",   "length": 2 },
+
+    { "id": 15, "x": 0, "y": 2, "dir": "Left",  "color": "Red",    "length": 1 },
+    { "id": 16, "x": 1, "y": 2, "dir": "Up",    "color": "Blue",   "length": 1 },
+    { "id": 17, "x": 3, "y": 2, "dir": "Right", "color": "Green",  "length": 1, "isMystery": true },
+    { "id": 18, "x": 4, "y": 2, "dir": "Right", "color": "Orange", "length": 1 },
+
+    { "id": 19, "x": 0, "y": 1, "dir": "Down",  "color": "Yellow", "length": 1 },
+    { "id": 20, "x": 1, "y": 1, "dir": "Left",  "color": "Red",    "length": 1 },
+    { "id": 21, "x": 2, "y": 1, "dir": "Down",  "color": "Blue",   "length": 1 },
+    { "id": 22, "x": 4, "y": 1, "dir": "Down",  "color": "Purple", "length": 1 },
+
+    { "id": 23, "x": 1, "y": 0, "dir": "Down",  "color": "Blue",   "length": 1 },
+    { "id": 24, "x": 3, "y": 0, "dir": "Down",  "color": "Red",    "length": 1 }
+  ]
+}

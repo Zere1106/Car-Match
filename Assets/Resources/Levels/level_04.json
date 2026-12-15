@@ -1,0 +1,32 @@
+{
+  "levelId": 4,
+  "title": "Walls & Mystery",
+  "hint": "Walls block lanes. Mystery (?) cars reveal their color once unblocked!",
+  "gridWidth": 6,
+  "gridHeight": 6,
+  "trayCapacity": 7,
+  "obstacles": [
+    { "x": 2, "y": 3, "type": "wall" },
+    { "x": 3, "y": 2, "type": "wall" }
+  ],
+  "cars": [
+    { "id": 1,  "x": 0, "y": 5, "dir": "Left",  "color": "Red",    "length": 1 },
+    { "id": 2,  "x": 1, "y": 5, "dir": "Up",    "color": "Blue",   "length": 1 },
+    { "id": 3,  "x": 2, "y": 5, "dir": "Up",    "color": "Green",  "length": 1 },
+    { "id": 4,  "x": 4, "y": 5, "dir": "Right", "color": "Yellow", "length": 2 },
+    { "id": 5,  "x": 0, "y": 4, "dir": "Left",  "color": "Purple", "length": 1 },
+    { "id": 6,  "x": 2, "y": 4, "dir": "Up",    "color": "Red",    "length": 1, "isMystery": true },
+    { "id": 7,  "x": 3, "y": 4, "dir": "Right", "color": "Orange", "length": 1 },
+    { "id": 8,  "x": 5, "y": 3, "dir": "Right", "color": "Blue",   "length": 1 },
+    { "id": 9,  "x": 4, "y": 3, "dir": "Right", "color": "Green",  "length": 1, "isMystery": true },
+    { "id": 10, "x": 0, "y": 2, "dir": "Left",  "color": "Orange", "length": 2 },
+    { "id": 11, "x": 2, "y": 2, "dir": "Down",  "color": "Yellow", "length": 1, "isMystery": true },
+    { "id": 12, "x": 4, "y": 2, "dir": "Right", "color": "Purple", "length": 1 },
+    { "id": 13, "x": 1, "y": 1, "dir": "Left",  "color": "Red",    "length": 1 },
+    { "id": 14, "x": 2, "y": 1, "dir": "Down",  "color": "Blue",   "length": 1 },
+    { "id": 15, "x": 3, "y": 1, "dir": "Down",  "color": "Orange", "length": 1 },
+    { "id": 16, "x": 0, "y": 0, "dir": "Down",  "color": "Green",  "length": 1 },
+    { "id": 17, "x": 2, "y": 0, "dir": "Down",  "color": "Purple", "length": 1 },
+    { "id": 18, "x": 4, "y": 0, "dir": "Right", "color": "Yellow", "length": 2 }
+  ]
+}

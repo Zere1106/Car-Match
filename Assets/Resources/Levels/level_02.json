@@ -1,0 +1,20 @@
+{
+  "levelId": 2,
+  "title": "Clear the Way",
+  "hint": "Long buses & blocked cars need space. Clear outer cars first!",
+  "gridWidth": 5,
+  "gridHeight": 5,
+  "trayCapacity": 7,
+  "obstacles": [],
+  "cars": [
+    { "id": 1, "x": 2, "y": 4, "dir": "Up", "color": "Red", "length": 1 },
+    { "id": 2, "x": 2, "y": 2, "dir": "Up", "color": "Blue", "length": 2 },
+    { "id": 3, "x": 0, "y": 2, "dir": "Left", "color": "Green", "length": 1 },
+    { "id": 4, "x": 1, "y": 2, "dir": "Left", "color": "Red", "length": 1 },
+    { "id": 5, "x": 3, "y": 2, "dir": "Right", "color": "Green", "length": 2 },
+    { "id": 6, "x": 2, "y": 1, "dir": "Up", "color": "Green", "length": 1 },
+    { "id": 7, "x": 0, "y": 0, "dir": "Down", "color": "Blue", "length": 1 },
+    { "id": 8, "x": 2, "y": 0, "dir": "Down", "color": "Red", "length": 1 },
+    { "id": 9, "x": 4, "y": 0, "dir": "Right", "color": "Blue", "length": 1 }
+  ]
+}
