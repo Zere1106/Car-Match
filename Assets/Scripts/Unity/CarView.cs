@@ -18,6 +18,7 @@ namespace CarMatch.UnityView
         public bool IsBusy { get; set; }
 
         private static GameObject _sharedCarPrefab;
+        private static Texture2D _sharedCarTex;
         private static bool _prefabSearched;
 
         private Renderer[] _renderers;
@@ -25,6 +26,8 @@ namespace CarMatch.UnityView
         private Color _baseColor;
         private Vector3 _restPos;
         private Coroutine _animCoroutine;
+
+        private bool _isLocked;
 
         private static readonly Color MysteryColor = new Color(0.24f, 0.27f, 0.33f);
 
@@ -50,6 +53,19 @@ namespace CarMatch.UnityView
             ApplyColorVisual();
         }
 
+        public void SetLocked(bool locked)
+        {
+            if (_isLocked == locked) return;
+            bool unlockedNow = _isLocked && !locked;
+            _isLocked = locked;
+            ApplyColorVisual();
+            if (unlockedNow && gameObject.activeInHierarchy)
+            {
+                if (_animCoroutine != null) StopCoroutine(_animCoroutine);
+                _animCoroutine = StartCoroutine(UnlockHopRoutine());
+            }
+        }
+
         public void PlayBlockedFeedback()
         {
             if (_animCoroutine != null) StopCoroutine(_animCoroutine);
@@ -63,16 +79,17 @@ namespace CarMatch.UnityView
             _animCoroutine = StartCoroutine(DriveToTrayRoutine(exitPoint, trayPoint, trayScale, onArrived));
         }
 
-        public void MoveInTray(Vector3 targetPos, float duration = 0.14f)
+        public void MoveInTray(Vector3 targetPos, float duration = 0.20f)
         {
             if (_animCoroutine != null) StopCoroutine(_animCoroutine);
             _animCoroutine = StartCoroutine(MoveRoutine(targetPos, duration));
         }
 
-        public void PopAndDestroy()
+        public void MergeAndVanish(Vector3 mergeTarget, bool spawnBurst)
         {
+            IsBusy = true;
             if (_animCoroutine != null) StopCoroutine(_animCoroutine);
-            _animCoroutine = StartCoroutine(PopDestroyRoutine());
+            _animCoroutine = StartCoroutine(MergeVanishRoutine(mergeTarget, spawnBurst));
         }
 
         private void BuildMesh(CarRuntime data, float cellSize)
@@ -81,17 +98,16 @@ namespace CarMatch.UnityView
             {
                 _prefabSearched = true;
                 _sharedCarPrefab = Resources.Load<GameObject>("Models/Low_Poly_Vehicles_car01");
+                _sharedCarTex = Resources.Load<Texture2D>("Models/car01_white");
             }
 
-            float targetWidth = cellSize * 0.72f;
-            float targetLength = cellSize * (data.Length > 1 ? 1.72f : 0.86f);
+            float targetSize = cellSize * 0.88f;
             float labelY = cellSize * 0.62f;
 
-            // Rotate root around Y so local +Z points in the car's movement direction
+            // Keep visualPivot unrotated while measuring local bounds, then apply yaw
             float yaw = GetYawForDirection(data.Dir);
             var visualPivot = new GameObject("VisualPivot");
             visualPivot.transform.SetParent(transform, false);
-            visualPivot.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
 
             if (_sharedCarPrefab != null)
             {
@@ -108,10 +124,9 @@ namespace CarMatch.UnityView
                     for (int i = 1; i < _renderers.Length; i++)
                         b.Encapsulate(_renderers[i].bounds);
 
-                    float sx = b.size.x > 0.001f ? targetWidth / b.size.x : 1f;
-                    float sz = b.size.z > 0.001f ? targetLength / b.size.z : 1f;
-                    float sy = Mathf.Min(sx, sz);
-                    model.transform.localScale = new Vector3(sx, sy, sz);
+                    float maxHoriz = Mathf.Max(b.size.x, b.size.z);
+                    float uniformScale = maxHoriz > 0.001f ? targetSize / maxHoriz : 1f;
+                    model.transform.localScale = Vector3.one * uniformScale;
 
                     // Re-center horizontally and sit cleanly on Y = 0
                     Bounds scaledBounds = _renderers[0].bounds;
@@ -130,30 +145,28 @@ namespace CarMatch.UnityView
                 var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 body.transform.SetParent(visualPivot.transform, false);
                 body.transform.localPosition = new Vector3(0f, cellSize * 0.2f, 0f);
-                body.transform.localScale = new Vector3(targetWidth, cellSize * 0.38f, targetLength);
+                body.transform.localScale = new Vector3(cellSize * 0.72f, cellSize * 0.38f, targetSize);
                 Destroy(body.GetComponent<Collider>());
                 _renderers = new[] { body.GetComponent<Renderer>() };
             }
 
+            visualPivot.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+
             // Root BoxCollider aligned in world axes for reliable raycasting
-            bool vertical = data.Dir == Direction.Up || data.Dir == Direction.Down;
             var col = gameObject.AddComponent<BoxCollider>();
             col.center = new Vector3(0f, cellSize * 0.32f, 0f);
-            col.size = new Vector3(
-                vertical ? Mathf.Max(targetWidth, cellSize * 0.85f) : targetLength,
-                cellSize * 0.7f,
-                vertical ? targetLength : Mathf.Max(targetWidth, cellSize * 0.85f));
+            col.size = new Vector3(cellSize * 0.88f, cellSize * 0.7f, cellSize * 0.88f);
 
-            // Direction Arrow / Mystery "?" floating clearly above the car roof
-            var labelGo = new GameObject("ArrowLabel");
+            // Mystery "?" label (hidden once revealed; no 4-way arrows)
+            var labelGo = new GameObject("MysteryLabel");
             labelGo.transform.SetParent(transform, false);
             labelGo.transform.localPosition = new Vector3(0f, labelY, 0f);
-            labelGo.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            labelGo.transform.localRotation = Quaternion.Euler(60f, 0f, 0f);
             _label = labelGo.AddComponent<TextMesh>();
             _label.alignment = TextAlignment.Center;
             _label.anchor = TextAnchor.MiddleCenter;
-            _label.fontSize = 36;
-            _label.characterSize = 0.13f;
+            _label.fontSize = 38;
+            _label.characterSize = 0.14f;
             _label.fontStyle = FontStyle.Bold;
             _label.color = Color.white;
         }
@@ -161,20 +174,25 @@ namespace CarMatch.UnityView
         private void ApplyColorVisual()
         {
             Color c = IsRevealed ? _baseColor : MysteryColor;
+            if (_isLocked && IsRevealed)
+                c = Color.Lerp(c, new Color(0.12f, 0.13f, 0.16f), 0.38f);
+
             if (_renderers != null)
             {
                 foreach (var r in _renderers)
                 {
                     if (r == null) continue;
+                    bool isWheel = r.gameObject.name.ToLowerInvariant().Contains("wheel");
                     foreach (var mat in r.materials)
                     {
-                        mat.color = c;
+                        if (_sharedCarTex != null) mat.mainTexture = _sharedCarTex;
+                        mat.color = isWheel ? Color.white : c;
                     }
                 }
             }
             if (_label != null)
             {
-                _label.text = IsRevealed ? GetArrowGlyph(Dir) : "?";
+                _label.text = !IsRevealed ? "?" : "";
             }
         }
 
@@ -197,34 +215,64 @@ namespace CarMatch.UnityView
         {
             Vector3 start = transform.position;
             float dist = Vector3.Distance(start, exitPoint);
-            float driveDur = Mathf.Clamp(dist * 0.06f, 0.10f, 0.24f);
+            float driveDur = Mathf.Clamp(dist * 0.11f, 0.24f, 0.48f);
             float t = 0f;
             while (t < 1f)
             {
                 t += Time.deltaTime / driveDur;
-                transform.position = Vector3.Lerp(start, exitPoint, t * t);
+                float ease = Mathf.SmoothStep(0f, 1f, t);
+                transform.position = Vector3.Lerp(start, exitPoint, ease);
+                transform.localRotation = Quaternion.Euler(Mathf.Sin(t * Mathf.PI) * 5f, 0f, 0f);
                 yield return null;
             }
 
             Vector3 arcStart = transform.position;
             Vector3 startScale = transform.localScale;
             Vector3 endScale = Vector3.one * trayScale;
-            float arcDur = 0.20f;
+            float arcDur = 0.30f;
             t = 0f;
             while (t < 1f)
             {
                 t += Time.deltaTime / arcDur;
                 float smooth = Mathf.SmoothStep(0f, 1f, t);
                 Vector3 pos = Vector3.Lerp(arcStart, trayPoint, smooth);
-                pos.y += Mathf.Sin(smooth * Mathf.PI) * 1.1f;
+                pos.y += Mathf.Sin(smooth * Mathf.PI) * 1.25f;
                 transform.position = pos;
                 transform.localScale = Vector3.Lerp(startScale, endScale, smooth);
+                transform.localRotation = Quaternion.Euler((1f - smooth) * -8f, 0f, 0f);
                 yield return null;
             }
             transform.position = trayPoint;
+            transform.localRotation = Quaternion.identity;
+
+            // Subtle landing bounce
+            float b = 0f;
+            while (b < 1f)
+            {
+                b += Time.deltaTime / 0.09f;
+                float pulse = 1f + Mathf.Sin(b * Mathf.PI) * 0.10f;
+                transform.localScale = endScale * pulse;
+                yield return null;
+            }
             transform.localScale = endScale;
             IsBusy = false;
             onArrived?.Invoke();
+        }
+
+        private IEnumerator UnlockHopRoutine()
+        {
+            Vector3 baseScale = transform.localScale;
+            float t = 0f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / 0.18f;
+                float arc = Mathf.Sin(t * Mathf.PI);
+                transform.position = _restPos + new Vector3(0f, arc * 0.18f, 0f);
+                transform.localScale = baseScale * (1f + arc * 0.10f);
+                yield return null;
+            }
+            transform.position = _restPos;
+            transform.localScale = baseScale;
         }
 
         private IEnumerator MoveRoutine(Vector3 targetPos, float duration)
@@ -240,18 +288,51 @@ namespace CarMatch.UnityView
             transform.position = targetPos;
         }
 
-        private IEnumerator PopDestroyRoutine()
+        private IEnumerator MergeVanishRoutine(Vector3 mergeTarget, bool spawnBurst)
         {
+            Vector3 startPos = transform.position;
             Vector3 startScale = transform.localScale;
+            float mergeDur = 0.22f;
             float t = 0f;
             while (t < 1f)
             {
-                t += Time.deltaTime / 0.16f;
-                float s = t < 0.35f ? Mathf.Lerp(1f, 1.25f, t / 0.35f) : Mathf.Lerp(1.25f, 0f, (t - 0.35f) / 0.65f);
-                transform.localScale = startScale * s;
+                t += Time.deltaTime / mergeDur;
+                float smooth = Mathf.SmoothStep(0f, 1f, t);
+                Vector3 pos = Vector3.Lerp(startPos, mergeTarget, smooth);
+                pos.y += Mathf.Sin(smooth * Mathf.PI) * 0.26f;
+                transform.position = pos;
+                transform.localScale = startScale * Mathf.Lerp(1f, 1.20f, smooth);
+                yield return null;
+            }
+
+            if (spawnBurst)
+                SpawnMatchBurst(mergeTarget + new Vector3(0f, 0.25f, 0f), _baseColor);
+
+            float popDur = 0.12f;
+            t = 0f;
+            while (t < 1f)
+            {
+                t += Time.deltaTime / popDur;
+                transform.localScale = startScale * Mathf.Lerp(1.18f, 0f, t * t);
                 yield return null;
             }
             Destroy(gameObject);
+        }
+
+        private static void SpawnMatchBurst(Vector3 center, Color color)
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                float angle = i * Mathf.PI * 2f / 6f;
+                Vector3 dir = new Vector3(Mathf.Cos(angle), 0.9f, Mathf.Sin(angle));
+                var p = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                p.name = "MatchSpark";
+                Destroy(p.GetComponent<Collider>());
+                p.transform.position = center;
+                p.transform.localScale = Vector3.one * 0.14f;
+                p.GetComponent<Renderer>().material.color = i % 2 == 0 ? color : Color.white;
+                p.AddComponent<SparkParticle>().Launch(dir * 2.2f);
+            }
         }
 
         private static float GetYawForDirection(Direction dir)
@@ -290,6 +371,24 @@ namespace CarMatch.UnityView
                 case CarColor.Orange: return new Color(0.96f, 0.49f, 0.14f);
                 default: return Color.gray;
             }
+        }
+    }
+
+    public class SparkParticle : MonoBehaviour
+    {
+        private Vector3 _vel;
+        private float _life;
+
+        public void Launch(Vector3 velocity) => _vel = velocity;
+
+        private void Update()
+        {
+            _life += Time.deltaTime / 0.35f;
+            if (_life >= 1f) { Destroy(gameObject); return; }
+            _vel.y -= 8f * Time.deltaTime;
+            transform.position += _vel * Time.deltaTime;
+            transform.Rotate(360f * Time.deltaTime, 240f * Time.deltaTime, 0f);
+            transform.localScale = Vector3.one * (0.14f * (1f - _life));
         }
     }
 }

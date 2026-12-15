@@ -34,7 +34,7 @@ namespace CarMatch.UnityView
         private Camera _cam;
         private Text _titleText;
         private Text _hintText;
-        private Text _movesText;
+        private Text _trayText;
         private GameObject _resultPanel;
         private Text _resultTitle;
         private Text _resultSub;
@@ -91,54 +91,73 @@ namespace CarMatch.UnityView
 
             ProceduralAudio.PlayTap();
             _moves++;
-            _movesText.text = $"Moves: {_moves}";
+            UpdateTrayHUD();
             _boardCars.Remove(carView.CarId);
 
-            // Refresh mystery reveals on remaining board cars
+            // Refresh mystery reveals and front-of-lane unlock state on remaining board cars
             foreach (var c in _state.Cars)
             {
                 if (_boardCars.TryGetValue(c.Id, out var view))
+                {
                     view.SetRevealed(c.IsRevealed);
+                    view.SetLocked(!_state.CanCarExit(c.Id, out _));
+                }
             }
 
             // Insert into visual tray list at the same grouped index
             int insertIdx = Mathf.Clamp(res.InsertedTrayIndex, 0, _trayCars.Count);
             _trayCars.Insert(insertIdx, carView);
 
-            // Reposition existing tray cars (except the one currently flying)
+            // Reposition existing tray cars (clamped so fast taps before match-3 clears never exceed 7 slots)
             for (int i = 0; i < _trayCars.Count; i++)
             {
                 if (_trayCars[i] == carView || _trayCars[i].IsBusy) continue;
-                _trayCars[i].MoveInTray(_traySlotPositions[i]);
+                int slotIdx = Mathf.Min(i, _traySlotPositions.Count - 1);
+                _trayCars[i].MoveInTray(_traySlotPositions[slotIdx]);
             }
 
             // Compute exit point just outside the grid along car direction
             var (dx, dy) = PuzzleState.DirVector(carView.Dir);
             Vector3 exitPos = carView.transform.position + new Vector3(dx, 0f, dy) * (res.ExitSteps * CellSize + 0.5f);
-            Vector3 targetTrayPos = _traySlotPositions[insertIdx];
+            Vector3 targetTrayPos = _traySlotPositions[Mathf.Min(insertIdx, _traySlotPositions.Count - 1)];
 
             _inFlightCount++;
             bool didMatch = res.Matched;
-            int matchStart = res.MatchedStartIndex;
+            CarColor matchedColor = res.Color;
             GameOutcome outcomeAfterMove = res.Outcome;
 
             carView.DriveToTray(exitPos, targetTrayPos, TrayCarScale, () =>
             {
                 _inFlightCount--;
-                if (didMatch && matchStart >= 0 && matchStart + 2 < _trayCars.Count)
+                if (didMatch)
                 {
-                    ProceduralAudio.PlayMatch();
-                    for (int k = 0; k < 3; k++)
+                    // Remove 3 arrived cars of matchedColor (safe even if other cars were tapped in parallel)
+                    var toClear = new List<CarView>(3);
+                    for (int i = 0; i < _trayCars.Count && toClear.Count < 3; i++)
                     {
-                        var matchedCar = _trayCars[matchStart];
-                        _trayCars.RemoveAt(matchStart);
-                        matchedCar.PopAndDestroy();
+                        if (!_trayCars[i].IsBusy && _trayCars[i].CarColor == matchedColor)
+                            toClear.Add(_trayCars[i]);
                     }
+                    if (toClear.Count == 3)
+                    {
+                        ProceduralAudio.PlayMatch();
+                        Vector3 mergeCenter = toClear[1].transform.position;
+                        for (int k = 0; k < 3; k++)
+                        {
+                            _trayCars.Remove(toClear[k]);
+                            toClear[k].MergeAndVanish(mergeCenter, k == 1);
+                        }
+                    }
+                    UpdateTrayHUD();
+
                     // Shift remaining tray cars left
                     for (int i = 0; i < _trayCars.Count; i++)
                     {
                         if (!_trayCars[i].IsBusy)
-                            _trayCars[i].MoveInTray(_traySlotPositions[i]);
+                        {
+                            int slotIdx = Mathf.Min(i, _traySlotPositions.Count - 1);
+                            _trayCars[i].MoveInTray(_traySlotPositions[slotIdx]);
+                        }
                     }
                 }
 
@@ -147,6 +166,17 @@ namespace CarMatch.UnityView
                     ShowOutcome(outcomeAfterMove);
                 }
             });
+        }
+
+        private void UpdateTrayHUD()
+        {
+            if (_trayText == null || _state == null) return;
+            int count = _state.Tray.Count;
+            int cap = _state.TrayCapacity;
+            _trayText.text = $"Tray: {count}/{cap}";
+            _trayText.color = count >= cap - 1
+                ? new Color(0.96f, 0.35f, 0.30f)
+                : (count >= cap - 2 ? new Color(0.98f, 0.78f, 0.24f) : Color.white);
         }
 
         private void ShowOutcome(GameOutcome outcome)
@@ -206,9 +236,9 @@ namespace CarMatch.UnityView
             _moves = 0;
             _inFlightCount = 0;
 
-            _titleText.text = $"Level {data.levelId}: {data.title}";
+            _titleText.text = $"Level {data.levelId}";
             _hintText.text = data.hint;
-            _movesText.text = "Moves: 0";
+            UpdateTrayHUD();
             _resultPanel.SetActive(false);
 
             for (int i = 0; i < _levelButtons.Count; i++)
@@ -234,93 +264,124 @@ namespace CarMatch.UnityView
             float halfW = (data.gridWidth - 1) * CellSize * 0.5f;
             float halfH = (data.gridHeight - 1) * CellSize * 0.5f;
             Vector3 boardOffset = new Vector3(-halfW, 0f, -halfH + 1.1f);
+            float lotWidth = data.gridWidth * CellSize + 0.36f;
+            float lotDepth = data.gridHeight * CellSize + 0.36f;
+            float lotCenterZ = 1.1f;
+            float trayZ = -halfH - 0.95f;
 
-            // Board base
+            // Grass surroundings
+            var grass = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            grass.name = "GrassGround";
+            grass.transform.SetParent(_boardRoot, false);
+            grass.transform.position = new Vector3(0f, -0.25f, 0f);
+            grass.transform.localScale = new Vector3(40f, 0.1f, 40f);
+            grass.GetComponent<Renderer>().material.color = new Color(0.24f, 0.44f, 0.30f);
+            Destroy(grass.GetComponent<Collider>());
+
+            // Asphalt parking lot surface
             var basePlate = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            basePlate.name = "BoardBase";
+            basePlate.name = "AsphaltLot";
             basePlate.transform.SetParent(_boardRoot, false);
-            basePlate.transform.position = new Vector3(0f, -0.15f, 1.1f);
-            basePlate.transform.localScale = new Vector3(data.gridWidth * CellSize + 0.4f, 0.2f, data.gridHeight * CellSize + 0.4f);
-            basePlate.GetComponent<Renderer>().material.color = new Color(0.16f, 0.18f, 0.22f);
+            basePlate.transform.position = new Vector3(0f, -0.06f, lotCenterZ);
+            basePlate.transform.localScale = new Vector3(lotWidth, 0.12f, lotDepth);
+            basePlate.GetComponent<Renderer>().material.color = new Color(0.18f, 0.20f, 0.24f);
             Destroy(basePlate.GetComponent<Collider>());
 
-            // Grid tiles
-            for (int x = 0; x < data.gridWidth; x++)
+            // Concrete curbs on Left, Top, Right (bottom stays open as exit)
+            float curbThick = 0.28f;
+            float curbHeight = 0.22f;
+            Color curbColor = new Color(0.74f, 0.76f, 0.80f);
+            CreateBox(_boardRoot, "Curb_Left", new Vector3(-lotWidth * 0.5f - curbThick * 0.5f, curbHeight * 0.5f - 0.06f, lotCenterZ), new Vector3(curbThick, curbHeight, lotDepth + curbThick), curbColor);
+            CreateBox(_boardRoot, "Curb_Right", new Vector3(lotWidth * 0.5f + curbThick * 0.5f, curbHeight * 0.5f - 0.06f, lotCenterZ), new Vector3(curbThick, curbHeight, lotDepth + curbThick), curbColor);
+            CreateBox(_boardRoot, "Curb_Top", new Vector3(0f, curbHeight * 0.5f - 0.06f, lotCenterZ + lotDepth * 0.5f + curbThick * 0.5f), new Vector3(lotWidth + curbThick * 2f, curbHeight, curbThick), curbColor);
+
+            // White parking lane lines between columns + stall dividers
+            Color lineWhite = new Color(0.90f, 0.92f, 0.94f);
+            for (int x = 0; x <= data.gridWidth; x++)
             {
-                for (int y = 0; y < data.gridHeight; y++)
+                float lx = -halfW - CellSize * 0.5f + x * CellSize;
+                CreateBox(_boardRoot, $"LaneLine_{x}", new Vector3(lx, 0.005f, lotCenterZ), new Vector3(0.05f, 0.01f, data.gridHeight * CellSize), lineWhite);
+            }
+            for (int y = 1; y < data.gridHeight; y++)
+            {
+                float lz = boardOffset.z + (y - 0.5f) * CellSize;
+                for (int x = 0; x < data.gridWidth; x++)
                 {
-                    var tile = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    tile.transform.SetParent(_boardRoot, false);
-                    tile.transform.position = boardOffset + new Vector3(x * CellSize, -0.02f, y * CellSize);
-                    tile.transform.localScale = new Vector3(CellSize * 0.92f, 0.04f, CellSize * 0.92f);
-                    bool dark = (x + y) % 2 == 0;
-                    tile.GetComponent<Renderer>().material.color = dark ? new Color(0.22f, 0.25f, 0.30f) : new Color(0.26f, 0.29f, 0.35f);
-                    Destroy(tile.GetComponent<Collider>());
+                    float cx = boardOffset.x + x * CellSize;
+                    CreateBox(_boardRoot, $"StallTick_{x}_{y}", new Vector3(cx, 0.004f, lz), new Vector3(CellSize * 0.45f, 0.008f, 0.04f), new Color(0.55f, 0.58f, 0.62f));
                 }
             }
 
-            // Walls
+            // Yellow exit threshold line at bottom of lot
+            float exitZ = lotCenterZ - lotDepth * 0.5f;
+            CreateBox(_boardRoot, "ExitLine", new Vector3(0f, 0.006f, exitZ + 0.06f), new Vector3(lotWidth - 0.1f, 0.01f, 0.08f), new Color(0.94f, 0.76f, 0.16f));
+
+            // Forma 3D props: wheel stops at top row & traffic cones at exit corners
+            var wheelStopPrefab = Resources.Load<GameObject>("Models/wheel_stop");
+            if (wheelStopPrefab != null)
+            {
+                for (int x = 0; x < data.gridWidth; x++)
+                {
+                    var ws = Instantiate(wheelStopPrefab, _boardRoot, false);
+                    ws.transform.position = boardOffset + new Vector3(x * CellSize, 0f, (data.gridHeight - 1) * CellSize + CellSize * 0.44f);
+                    foreach (var r in ws.GetComponentsInChildren<Renderer>())
+                        r.material.color = new Color(0.92f, 0.74f, 0.18f);
+                }
+            }
+            var conePrefab = Resources.Load<GameObject>("Models/traffic_cone");
+            if (conePrefab != null)
+            {
+                float coneX = lotWidth * 0.5f + curbThick * 0.5f;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var cone = Instantiate(conePrefab, _boardRoot, false);
+                    cone.transform.position = new Vector3(side * coneX, 0f, exitZ + 0.05f);
+                    foreach (var r in cone.GetComponentsInChildren<Renderer>())
+                        r.material.color = new Color(0.96f, 0.42f, 0.10f);
+                }
+            }
+
+            // Exit road connecting parking lot to tray
+            float roadCenterZ = (exitZ + trayZ) * 0.5f;
+            float roadDepth = Mathf.Abs(exitZ - trayZ) + 1.2f;
+            CreateBox(_boardRoot, "ExitRoad", new Vector3(0f, -0.07f, roadCenterZ), new Vector3(lotWidth + 1.4f, 0.10f, roadDepth), new Color(0.15f, 0.17f, 0.21f));
+            for (int d = -2; d <= 2; d++)
+            {
+                CreateBox(_boardRoot, $"RoadDash_{d}", new Vector3(d * 1.15f, -0.015f, (exitZ + trayZ) * 0.5f + 0.15f), new Vector3(0.55f, 0.01f, 0.07f), lineWhite);
+            }
+
+            // Walls (if any)
             foreach (var wall in _state.Walls)
             {
-                var wGo = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                wGo.name = $"Wall_{wall.x}_{wall.y}";
-                wGo.transform.SetParent(_boardRoot, false);
-                wGo.transform.position = boardOffset + new Vector3(wall.x * CellSize, 0.3f, wall.y * CellSize);
-                wGo.transform.localScale = new Vector3(CellSize * 0.84f, 0.56f, CellSize * 0.84f);
-                wGo.GetComponent<Renderer>().material.color = new Color(0.42f, 0.44f, 0.48f);
+                CreateBox(_boardRoot, $"Wall_{wall.x}_{wall.y}", boardOffset + new Vector3(wall.x * CellSize, 0.3f, wall.y * CellSize), new Vector3(CellSize * 0.84f, 0.56f, CellSize * 0.84f), new Color(0.42f, 0.44f, 0.48f));
             }
 
             // Cars
             foreach (var car in _state.Cars)
             {
                 Vector3 pos = boardOffset + new Vector3(car.X * CellSize, 0f, car.Y * CellSize);
-                if (car.Length > 1)
-                {
-                    if (car.Dir == Direction.Up || car.Dir == Direction.Down)
-                        pos.z += CellSize * 0.5f;
-                    else
-                        pos.x += CellSize * 0.5f;
-                }
-
                 var go = new GameObject($"Car_{car.Id}_{car.Color}");
                 go.transform.SetParent(_boardRoot, false);
                 var view = go.AddComponent<CarView>();
                 view.Init(car, pos, CellSize);
+                view.SetLocked(!_state.CanCarExit(car.Id, out _));
                 _boardCars[car.Id] = view;
             }
 
-            // Tray (7 slots at bottom)
+            // Tray (7 VIP parking slots on concrete platform)
             int cap = _state.TrayCapacity;
-            float trayZ = -halfH - 0.85f;
-            float trayWidth = cap * TraySlotSpacing + 0.35f;
-
-            var trayBase = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            trayBase.name = "TrayBase";
-            trayBase.transform.SetParent(_trayRoot, false);
-            trayBase.transform.position = new Vector3(0f, -0.1f, trayZ);
-            trayBase.transform.localScale = new Vector3(trayWidth, 0.16f, 1.05f);
-            trayBase.GetComponent<Renderer>().material.color = new Color(0.13f, 0.15f, 0.19f);
-            Destroy(trayBase.GetComponent<Collider>());
+            float trayWidth = cap * TraySlotSpacing + 0.42f;
+            CreateBox(_trayRoot, "TrayBase", new Vector3(0f, -0.06f, trayZ), new Vector3(trayWidth, 0.14f, 1.12f), new Color(0.68f, 0.71f, 0.76f));
 
             float startX = -(cap - 1) * TraySlotSpacing * 0.5f;
             for (int i = 0; i < cap; i++)
             {
                 Vector3 slotPos = new Vector3(startX + i * TraySlotSpacing, 0.02f, trayZ);
                 _traySlotPositions.Add(slotPos);
-
-                var slot = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                slot.name = $"TraySlot_{i}";
-                slot.transform.SetParent(_trayRoot, false);
-                slot.transform.position = slotPos - new Vector3(0f, 0.01f, 0f);
-                slot.transform.localScale = new Vector3(TraySlotSpacing * 0.84f, 0.04f, 0.82f);
-                slot.GetComponent<Renderer>().material.color = new Color(0.28f, 0.31f, 0.38f);
-                Destroy(slot.GetComponent<Collider>());
+                CreateBox(_trayRoot, $"TraySlot_{i}", slotPos - new Vector3(0f, 0.005f, 0f), new Vector3(TraySlotSpacing * 0.84f, 0.03f, 0.86f), new Color(0.20f, 0.22f, 0.27f));
             }
 
-            // Adjust camera framing cleanly for any grid size
-            float span = Mathf.Max(data.gridWidth, data.gridHeight + 2.2f) * CellSize;
-            _cam.transform.position = new Vector3(0f, span * 1.15f, -span * 0.32f);
-            _cam.transform.LookAt(new Vector3(0f, 0f, 0.1f));
+            // Keep fixed user-tuned camera framing across all levels
         }
 
         private void SetupCameraAndLight()
@@ -333,8 +394,10 @@ namespace CarMatch.UnityView
                 _cam = camGo.AddComponent<Camera>();
             }
             _cam.clearFlags = CameraClearFlags.SolidColor;
-            _cam.backgroundColor = new Color(0.09f, 0.11f, 0.14f);
-            _cam.fieldOfView = 45f;
+            _cam.backgroundColor = new Color(0.24f, 0.44f, 0.30f);
+            _cam.fieldOfView = 40f;
+            _cam.transform.position = new Vector3(0f, 10.2f, -5.99f);
+            _cam.transform.rotation = Quaternion.Euler(60.593f, 0f, 0f);
 
             if (FindFirstObjectByType<Light>() == null)
             {
@@ -367,25 +430,26 @@ namespace CarMatch.UnityView
             scaler.referenceResolution = new Vector2(1280, 720);
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            // Top bar
-            var topBar = CreatePanel(canvasGo.transform, "TopBar", new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -64), new Vector2(0, 64), new Color(0.07f, 0.08f, 0.11f, 0.85f));
-            topBar.anchoredPosition = new Vector2(0, -32);
+            // Minimal high-contrast top bar (52px)
+            var topBar = CreatePanel(canvasGo.transform, "TopBar", new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -26), new Vector2(0, 52), new Color(0.06f, 0.09f, 0.16f, 0.80f));
 
-            _titleText = CreateUIText(topBar, "Level 1", 22, TextAnchor.MiddleLeft, new Vector2(20, 0), new Vector2(360, 40));
+            _titleText = CreateUIText(topBar, "Level 1", 20, TextAnchor.MiddleLeft, Vector2.zero, new Vector2(180, 36));
+            _titleText.fontStyle = FontStyle.Bold;
             _titleText.rectTransform.anchorMin = new Vector2(0, 0.5f);
             _titleText.rectTransform.anchorMax = new Vector2(0, 0.5f);
-            _titleText.rectTransform.anchoredPosition = new Vector2(200, 0);
+            _titleText.rectTransform.anchoredPosition = new Vector2(110, 0);
 
-            _movesText = CreateUIText(topBar, "Moves: 0", 18, TextAnchor.MiddleRight, Vector2.zero, new Vector2(140, 40));
-            _movesText.rectTransform.anchorMin = new Vector2(1, 0.5f);
-            _movesText.rectTransform.anchorMax = new Vector2(1, 0.5f);
-            _movesText.rectTransform.anchoredPosition = new Vector2(-190, 0);
+            _trayText = CreateUIText(topBar, "Tray: 0/7", 17, TextAnchor.MiddleRight, Vector2.zero, new Vector2(110, 36));
+            _trayText.fontStyle = FontStyle.Bold;
+            _trayText.rectTransform.anchorMin = new Vector2(1, 0.5f);
+            _trayText.rectTransform.anchorMax = new Vector2(1, 0.5f);
+            _trayText.rectTransform.anchoredPosition = new Vector2(-178, 0);
 
-            var restartBtn = CreateUIButton(topBar, "Restart", new Vector2(100, 36), new Color(0.84f, 0.34f, 0.24f));
+            var restartBtn = CreateUIButton(topBar, "Restart", new Vector2(92, 34), new Color(0.86f, 0.15f, 0.15f));
             var rRect = restartBtn.GetComponent<RectTransform>();
             rRect.anchorMin = new Vector2(1, 0.5f);
             rRect.anchorMax = new Vector2(1, 0.5f);
-            rRect.anchoredPosition = new Vector2(-64, 0);
+            rRect.anchoredPosition = new Vector2(-60, 0);
             restartBtn.onClick.AddListener(() => LoadLevel(_currentLevelIndex));
 
             // Level selector bar
@@ -394,32 +458,31 @@ namespace CarMatch.UnityView
             var lbRect = levelBarGo.AddComponent<RectTransform>();
             lbRect.anchorMin = new Vector2(0.5f, 0.5f);
             lbRect.anchorMax = new Vector2(0.5f, 0.5f);
-            lbRect.sizeDelta = new Vector2(320, 40);
-            lbRect.anchoredPosition = new Vector2(20, 0);
+            lbRect.sizeDelta = new Vector2(280, 36);
+            lbRect.anchoredPosition = Vector2.zero;
             var hlg = levelBarGo.AddComponent<HorizontalLayoutGroup>();
             hlg.spacing = 8;
             hlg.childAlignment = TextAnchor.MiddleCenter;
             hlg.childControlWidth = false;
             hlg.childControlHeight = false;
 
-            // Hint bar
-            _hintText = CreateUIText(canvasGo.transform, "", 16, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(900, 34));
-            _hintText.color = new Color(0.82f, 0.86f, 0.92f);
-            _hintText.rectTransform.anchorMin = new Vector2(0.5f, 1f);
-            _hintText.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-            _hintText.rectTransform.anchoredPosition = new Vector2(0, -84);
+            // Subtle bottom hint bar (keeps top/center 100% open for 3D board)
+            var hintPill = CreatePanel(canvasGo.transform, "HintPill", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 22), new Vector2(680, 28), new Color(0.06f, 0.09f, 0.16f, 0.65f));
+            _hintText = CreateUIText(hintPill, "", 14, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(660, 26));
+            _hintText.color = new Color(0.92f, 0.95f, 0.98f);
 
-            // Win/Lose modal
-            _resultPanel = CreatePanel(canvasGo.transform, "ResultPanel", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(420, 230), new Color(0.11f, 0.13f, 0.17f, 0.96f)).gameObject;
-            _resultTitle = CreateUIText(_resultPanel.transform, "LEVEL COMPLETE!", 28, TextAnchor.MiddleCenter, new Vector2(0, 52), new Vector2(380, 50));
-            _resultSub = CreateUIText(_resultPanel.transform, "", 18, TextAnchor.MiddleCenter, new Vector2(0, 8), new Vector2(360, 40));
+            // Minimal Win/Lose modal
+            _resultPanel = CreatePanel(canvasGo.transform, "ResultPanel", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(360, 190), new Color(0.06f, 0.09f, 0.16f, 0.95f)).gameObject;
+            _resultTitle = CreateUIText(_resultPanel.transform, "LEVEL COMPLETE!", 24, TextAnchor.MiddleCenter, new Vector2(0, 44), new Vector2(320, 40));
+            _resultTitle.fontStyle = FontStyle.Bold;
+            _resultSub = CreateUIText(_resultPanel.transform, "", 16, TextAnchor.MiddleCenter, new Vector2(0, 6), new Vector2(320, 32));
 
-            var retryBtn = CreateUIButton(_resultPanel.transform, "Replay", new Vector2(130, 42), new Color(0.32f, 0.36f, 0.44f));
-            retryBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(-78, -62);
+            var retryBtn = CreateUIButton(_resultPanel.transform, "Replay", new Vector2(120, 44), new Color(0.28f, 0.33f, 0.41f));
+            retryBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(-72, -50);
             retryBtn.onClick.AddListener(() => LoadLevel(_currentLevelIndex));
 
-            _nextBtn = CreateUIButton(_resultPanel.transform, "Next Level", new Vector2(140, 42), new Color(0.18f, 0.68f, 0.38f));
-            _nextBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(78, -62);
+            _nextBtn = CreateUIButton(_resultPanel.transform, "Next", new Vector2(120, 44), new Color(0.09f, 0.64f, 0.29f));
+            _nextBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(72, -50);
             _nextBtn.onClick.AddListener(() => LoadLevel(_currentLevelIndex + 1));
 
             _resultPanel.SetActive(false);
@@ -454,6 +517,18 @@ namespace CarMatch.UnityView
 #else
             return EventSystem.current.IsPointerOverGameObject();
 #endif
+        }
+
+        private static GameObject CreateBox(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.position = pos;
+            go.transform.localScale = scale;
+            go.GetComponent<Renderer>().material.color = color;
+            Destroy(go.GetComponent<Collider>());
+            return go;
         }
 
         private static RectTransform CreatePanel(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 pos, Vector2 size, Color color)

@@ -29,6 +29,13 @@ namespace CarMatch.Core
                 SolutionCarIds = new List<int>()
             };
 
+            if (!ValidateLayout(data, initial, out string layoutErr))
+            {
+                report.Solvable = false;
+                report.Message = layoutErr;
+                return report;
+            }
+
             if (!report.ValidColorCounts)
             {
                 report.Solvable = false;
@@ -104,6 +111,52 @@ namespace CarMatch.Core
                 ? $"Search limit reached ({maxStates} states)."
                 : $"Unsolvable! Explored {explored} states.";
             return report;
+        }
+
+        private static bool ValidateLayout(LevelData data, PuzzleState state, out string error)
+        {
+            if (data.gridWidth <= 0 || data.gridHeight <= 0)
+            {
+                error = "Invalid grid size: gridWidth and gridHeight must be > 0.";
+                return false;
+            }
+
+            var occupied = new HashSet<(int, int)>();
+            foreach (var wall in state.Walls)
+            {
+                if (wall.x < 0 || wall.x >= data.gridWidth || wall.y < 0 || wall.y >= data.gridHeight)
+                {
+                    error = $"Wall at ({wall.x},{wall.y}) is out of bounds ({data.gridWidth}x{data.gridHeight}).";
+                    return false;
+                }
+                occupied.Add(wall);
+            }
+
+            var ids = new HashSet<int>();
+            foreach (var car in state.Cars)
+            {
+                if (!ids.Add(car.Id))
+                {
+                    error = $"Duplicate car id: {car.Id}.";
+                    return false;
+                }
+                foreach (var cell in PuzzleState.GetOccupiedCells(car))
+                {
+                    if (cell.x < 0 || cell.x >= data.gridWidth || cell.y < 0 || cell.y >= data.gridHeight)
+                    {
+                        error = $"Car {car.Id} at ({cell.x},{cell.y}) is out of bounds ({data.gridWidth}x{data.gridHeight}).";
+                        return false;
+                    }
+                    if (!occupied.Add(cell))
+                    {
+                        error = $"Overlap detected at ({cell.x},{cell.y}) involving Car {car.Id}.";
+                        return false;
+                    }
+                }
+            }
+
+            error = null;
+            return true;
         }
 
         private static bool CheckColorMultiplesOfThree(List<CarRuntime> cars)
