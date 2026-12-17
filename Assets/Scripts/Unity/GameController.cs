@@ -29,6 +29,7 @@ namespace CarMatch.UnityView
         private readonly Dictionary<int, CarView> _boardCars = new Dictionary<int, CarView>();
         private readonly List<CarView> _trayCars = new List<CarView>();
         private readonly List<Vector3> _traySlotPositions = new List<Vector3>();
+        private float _roadCenterZ;
         private int _inFlightCount;
 
         private Camera _cam;
@@ -38,6 +39,7 @@ namespace CarMatch.UnityView
         private GameObject _resultPanel;
         private Text _resultTitle;
         private Text _resultSub;
+        private Button _retryBtn;
         private Button _nextBtn;
         private readonly List<Button> _levelButtons = new List<Button>();
         private int _moves;
@@ -116,41 +118,23 @@ namespace CarMatch.UnityView
                 _trayCars[i].MoveInTray(_traySlotPositions[slotIdx]);
             }
 
-            // Compute exit point just outside the grid along car direction
-            var (dx, dy) = PuzzleState.DirVector(carView.Dir);
-            Vector3 exitPos = carView.transform.position + new Vector3(dx, 0f, dy) * (res.ExitSteps * CellSize + 0.5f);
+            // Drive along exit road (3-segment grounded path) into target tray slot
             Vector3 targetTrayPos = _traySlotPositions[Mathf.Min(insertIdx, _traySlotPositions.Count - 1)];
 
             _inFlightCount++;
-            bool didMatch = res.Matched;
-            CarColor matchedColor = res.Color;
             GameOutcome outcomeAfterMove = res.Outcome;
 
-            carView.DriveToTray(exitPos, targetTrayPos, TrayCarScale, () =>
+            carView.DriveToTray(_roadCenterZ, targetTrayPos, TrayCarScale, () =>
             {
                 _inFlightCount--;
-                if (didMatch)
-                {
-                    // Remove 3 arrived cars of matchedColor (safe even if other cars were tapped in parallel)
-                    var toClear = new List<CarView>(3);
-                    for (int i = 0; i < _trayCars.Count && toClear.Count < 3; i++)
-                    {
-                        if (!_trayCars[i].IsBusy && _trayCars[i].CarColor == matchedColor)
-                            toClear.Add(_trayCars[i]);
-                    }
-                    if (toClear.Count == 3)
-                    {
-                        ProceduralAudio.PlayMatch();
-                        Vector3 mergeCenter = toClear[1].transform.position;
-                        for (int k = 0; k < 3; k++)
-                        {
-                            _trayCars.Remove(toClear[k]);
-                            toClear[k].MergeAndVanish(mergeCenter, k == 1);
-                        }
-                    }
-                    UpdateTrayHUD();
+                bool clearedAny = false;
+                while (TryClearArrivedTrios())
+                    clearedAny = true;
 
-                    // Shift remaining tray cars left
+                if (clearedAny)
+                {
+                    UpdateTrayHUD();
+                    // Shift remaining arrived tray cars left
                     for (int i = 0; i < _trayCars.Count; i++)
                     {
                         if (!_trayCars[i].IsBusy)
@@ -168,6 +152,33 @@ namespace CarMatch.UnityView
             });
         }
 
+        private bool TryClearArrivedTrios()
+        {
+            var counts = new Dictionary<CarColor, List<CarView>>();
+            foreach (var v in _trayCars)
+            {
+                if (v.IsBusy) continue;
+                if (!counts.TryGetValue(v.CarColor, out var list))
+                {
+                    list = new List<CarView>(3);
+                    counts[v.CarColor] = list;
+                }
+                list.Add(v);
+                if (list.Count == 3)
+                {
+                    ProceduralAudio.PlayMatch();
+                    Vector3 mergeCenter = list[1].transform.position;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        _trayCars.Remove(list[k]);
+                        list[k].MergeAndVanish(mergeCenter, k == 1);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void UpdateTrayHUD()
         {
             if (_trayText == null || _state == null) return;
@@ -182,13 +193,16 @@ namespace CarMatch.UnityView
         private void ShowOutcome(GameOutcome outcome)
         {
             _resultPanel.SetActive(true);
+            bool showNext = outcome == GameOutcome.Won && _currentLevelIndex + 1 < _levels.Count;
+            _nextBtn.gameObject.SetActive(showNext);
+            _retryBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(showNext ? -72f : 0f, -50f);
+
             if (outcome == GameOutcome.Won)
             {
                 ProceduralAudio.PlayWin();
                 _resultTitle.text = "LEVEL COMPLETE!";
                 _resultTitle.color = new Color(0.20f, 0.82f, 0.44f);
                 _resultSub.text = $"Cleared in {_moves} moves.";
-                _nextBtn.gameObject.SetActive(_currentLevelIndex + 1 < _levels.Count);
             }
             else
             {
@@ -198,7 +212,6 @@ namespace CarMatch.UnityView
                 _resultSub.text = outcome == GameOutcome.LostDeadlock
                     ? "All remaining cars are blocked."
                     : "7-slot tray jammed without a match-3.";
-                _nextBtn.gameObject.SetActive(false);
             }
         }
 
@@ -269,23 +282,9 @@ namespace CarMatch.UnityView
             float lotCenterZ = 1.1f;
             float trayZ = -halfH - 0.95f;
 
-            // Grass surroundings
-            var grass = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            grass.name = "GrassGround";
-            grass.transform.SetParent(_boardRoot, false);
-            grass.transform.position = new Vector3(0f, -0.25f, 0f);
-            grass.transform.localScale = new Vector3(40f, 0.1f, 40f);
-            grass.GetComponent<Renderer>().material.color = new Color(0.24f, 0.44f, 0.30f);
-            Destroy(grass.GetComponent<Collider>());
-
-            // Asphalt parking lot surface
-            var basePlate = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            basePlate.name = "AsphaltLot";
-            basePlate.transform.SetParent(_boardRoot, false);
-            basePlate.transform.position = new Vector3(0f, -0.06f, lotCenterZ);
-            basePlate.transform.localScale = new Vector3(lotWidth, 0.12f, lotDepth);
-            basePlate.GetComponent<Renderer>().material.color = new Color(0.18f, 0.20f, 0.24f);
-            Destroy(basePlate.GetComponent<Collider>());
+            // Grass surroundings & Asphalt parking lot surface
+            CreateBox(_boardRoot, "GrassGround", new Vector3(0f, -0.25f, 0f), new Vector3(40f, 0.1f, 40f), new Color(0.24f, 0.44f, 0.30f));
+            CreateBox(_boardRoot, "AsphaltLot", new Vector3(0f, -0.06f, lotCenterZ), new Vector3(lotWidth, 0.12f, lotDepth), new Color(0.18f, 0.20f, 0.24f));
 
             // Concrete curbs on Left, Top, Right (bottom stays open as exit)
             float curbThick = 0.28f;
@@ -343,6 +342,7 @@ namespace CarMatch.UnityView
 
             // Exit road connecting parking lot to tray
             float roadCenterZ = (exitZ + trayZ) * 0.5f;
+            _roadCenterZ = roadCenterZ;
             float roadDepth = Mathf.Abs(exitZ - trayZ) + 1.2f;
             CreateBox(_boardRoot, "ExitRoad", new Vector3(0f, -0.07f, roadCenterZ), new Vector3(lotWidth + 1.4f, 0.10f, roadDepth), new Color(0.15f, 0.17f, 0.21f));
             for (int d = -2; d <= 2; d++)
@@ -425,13 +425,16 @@ namespace CarMatch.UnityView
             var canvasGo = new GameObject("HUD_Canvas");
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 100;
             var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1280, 720);
             canvasGo.AddComponent<GraphicRaycaster>();
 
             // Minimal high-contrast top bar (52px)
-            var topBar = CreatePanel(canvasGo.transform, "TopBar", new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -26), new Vector2(0, 52), new Color(0.06f, 0.09f, 0.16f, 0.80f));
+            var topBar = CreatePanel(canvasGo.transform, "TopBar", new Vector2(0, 1), new Vector2(1, 1), Vector2.zero, new Vector2(0, 52), new Color(0.06f, 0.09f, 0.16f, 0.80f));
+            topBar.offsetMin = new Vector2(0, -52);
+            topBar.offsetMax = new Vector2(0, 0);
 
             _titleText = CreateUIText(topBar, "Level 1", 20, TextAnchor.MiddleLeft, Vector2.zero, new Vector2(180, 36));
             _titleText.fontStyle = FontStyle.Bold;
@@ -477,9 +480,9 @@ namespace CarMatch.UnityView
             _resultTitle.fontStyle = FontStyle.Bold;
             _resultSub = CreateUIText(_resultPanel.transform, "", 16, TextAnchor.MiddleCenter, new Vector2(0, 6), new Vector2(320, 32));
 
-            var retryBtn = CreateUIButton(_resultPanel.transform, "Replay", new Vector2(120, 44), new Color(0.28f, 0.33f, 0.41f));
-            retryBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(-72, -50);
-            retryBtn.onClick.AddListener(() => LoadLevel(_currentLevelIndex));
+            _retryBtn = CreateUIButton(_resultPanel.transform, "Replay", new Vector2(120, 44), new Color(0.28f, 0.33f, 0.41f));
+            _retryBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(-72, -50);
+            _retryBtn.onClick.AddListener(() => LoadLevel(_currentLevelIndex));
 
             _nextBtn = CreateUIButton(_resultPanel.transform, "Next", new Vector2(120, 44), new Color(0.09f, 0.64f, 0.29f));
             _nextBtn.GetComponent<RectTransform>().anchoredPosition = new Vector2(72, -50);
@@ -519,6 +522,25 @@ namespace CarMatch.UnityView
 #endif
         }
 
+        private static Shader _sharedLitShader;
+
+        private static Shader GetSharedLitShader()
+        {
+            if (_sharedLitShader != null) return _sharedLitShader;
+            var cone = Resources.Load<GameObject>("Models/traffic_cone");
+            if (cone != null)
+            {
+                var r = cone.GetComponentInChildren<Renderer>();
+                if (r != null && r.sharedMaterial != null)
+                    _sharedLitShader = r.sharedMaterial.shader;
+            }
+            if (_sharedLitShader == null)
+                _sharedLitShader = Shader.Find("Universal Render Pipeline/Lit")
+                    ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                    ?? Shader.Find("Standard");
+            return _sharedLitShader;
+        }
+
         private static GameObject CreateBox(Transform parent, string name, Vector3 pos, Vector3 scale, Color color)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -526,7 +548,11 @@ namespace CarMatch.UnityView
             go.transform.SetParent(parent, false);
             go.transform.position = pos;
             go.transform.localScale = scale;
-            go.GetComponent<Renderer>().material.color = color;
+            var r = go.GetComponent<Renderer>();
+            var shader = GetSharedLitShader();
+            if (shader != null) r.material = new Material(shader);
+            r.material.color = color;
+            if (r.material.HasProperty("_BaseColor")) r.material.SetColor("_BaseColor", color);
             Destroy(go.GetComponent<Collider>());
             return go;
         }

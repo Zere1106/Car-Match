@@ -72,11 +72,11 @@ namespace CarMatch.UnityView
             _animCoroutine = StartCoroutine(BlockedRoutine());
         }
 
-        public void DriveToTray(Vector3 exitPoint, Vector3 trayPoint, float trayScale, System.Action onArrived)
+        public void DriveToTray(float roadZ, Vector3 trayPoint, float trayScale, System.Action onArrived)
         {
             IsBusy = true;
             if (_animCoroutine != null) StopCoroutine(_animCoroutine);
-            _animCoroutine = StartCoroutine(DriveToTrayRoutine(exitPoint, trayPoint, trayScale, onArrived));
+            _animCoroutine = StartCoroutine(DriveToTrayRoutine(roadZ, trayPoint, trayScale, onArrived));
         }
 
         public void MoveInTray(Vector3 targetPos, float duration = 0.20f)
@@ -211,52 +211,110 @@ namespace CarMatch.UnityView
             transform.position = _restPos;
         }
 
-        private IEnumerator DriveToTrayRoutine(Vector3 exitPoint, Vector3 trayPoint, float trayScale, System.Action onArrived)
+        private IEnumerator DriveToTrayRoutine(float roadZ, Vector3 trayPoint, float trayScale, System.Action onArrived)
         {
-            Vector3 start = transform.position;
-            float dist = Vector3.Distance(start, exitPoint);
-            float driveDur = Mathf.Clamp(dist * 0.11f, 0.24f, 0.48f);
-            float t = 0f;
-            while (t < 1f)
+            Vector3 p0 = transform.position;
+            Vector3 p1 = new Vector3(p0.x, 0f, roadZ);
+            Vector3 p2 = new Vector3(trayPoint.x, 0f, roadZ);
+            Vector3 p3 = new Vector3(trayPoint.x, trayPoint.y, trayPoint.z);
+
+            Vector3[] pts = { p0, p1, p2, p3 };
+            float[] segLens = new float[3];
+            float totalLen = 0f;
+            for (int i = 0; i < 3; i++)
             {
-                t += Time.deltaTime / driveDur;
-                float ease = Mathf.SmoothStep(0f, 1f, t);
-                transform.position = Vector3.Lerp(start, exitPoint, ease);
-                transform.localRotation = Quaternion.Euler(Mathf.Sin(t * Mathf.PI) * 5f, 0f, 0f);
-                yield return null;
+                segLens[i] = Vector3.Distance(pts[i], pts[i + 1]);
+                totalLen += segLens[i];
             }
 
-            Vector3 arcStart = transform.position;
             Vector3 startScale = transform.localScale;
             Vector3 endScale = Vector3.one * trayScale;
-            float arcDur = 0.30f;
-            t = 0f;
-            while (t < 1f)
+            float speed = 4.6f; // chill, smooth driving speed
+            float duration = Mathf.Max(0.45f, totalLen / speed);
+            float elapsed = 0f;
+            float smokeTimer = 0f;
+
+            while (elapsed < duration)
             {
-                t += Time.deltaTime / arcDur;
-                float smooth = Mathf.SmoothStep(0f, 1f, t);
-                Vector3 pos = Vector3.Lerp(arcStart, trayPoint, smooth);
-                pos.y += Mathf.Sin(smooth * Mathf.PI) * 1.25f;
+                elapsed += Time.deltaTime;
+                float u = Mathf.Clamp01(elapsed / duration);
+                // Smooth ease-in-out along entire 3-segment road path
+                float smoothU = Mathf.SmoothStep(0f, 1f, u);
+                float targetDist = smoothU * totalLen;
+
+                int seg = 0;
+                float d = targetDist;
+                while (seg < 2 && d > segLens[seg])
+                {
+                    d -= segLens[seg];
+                    seg++;
+                }
+
+                float segT = segLens[seg] > 0.001f ? Mathf.Clamp01(d / segLens[seg]) : 1f;
+                Vector3 pos = Vector3.Lerp(pts[seg], pts[seg + 1], segT);
+
+                // Gentle chill suspension bounce while driving
+                pos.y += Mathf.Abs(Mathf.Sin(elapsed * 16f)) * 0.045f;
                 transform.position = pos;
-                transform.localScale = Vector3.Lerp(startScale, endScale, smooth);
-                transform.localRotation = Quaternion.Euler((1f - smooth) * -8f, 0f, 0f);
+
+                // Smooth steering toward current road segment direction
+                Vector3 dir = pts[seg + 1] - pts[seg];
+                dir.y = 0f;
+                if (dir.sqrMagnitude > 0.0001f)
+                {
+                    Quaternion targetRot = Quaternion.LookRotation(-dir.normalized, Vector3.up);
+                    transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, Time.deltaTime * 14f);
+                }
+
+                // Smoothly scale down during final pull-in segment (seg == 2)
+                if (seg == 2)
+                    transform.localScale = Vector3.Lerp(startScale, endScale, segT);
+
+                // Exhaust smoke puffs behind the car
+                smokeTimer += Time.deltaTime;
+                if (smokeTimer >= 0.085f)
+                {
+                    smokeTimer = 0f;
+                    SpawnExhaustSmoke(transform.position + transform.forward * 0.34f + new Vector3(0f, 0.12f, 0f));
+                }
+
                 yield return null;
             }
-            transform.position = trayPoint;
-            transform.localRotation = Quaternion.identity;
 
-            // Subtle landing bounce
+            transform.position = trayPoint;
+            transform.rotation = Quaternion.identity;
+
+            // Gentle suspension settle on park
             float b = 0f;
             while (b < 1f)
             {
-                b += Time.deltaTime / 0.09f;
-                float pulse = 1f + Mathf.Sin(b * Mathf.PI) * 0.10f;
+                b += Time.deltaTime / 0.12f;
+                float pulse = 1f + Mathf.Sin(b * Mathf.PI) * 0.08f;
                 transform.localScale = endScale * pulse;
                 yield return null;
             }
             transform.localScale = endScale;
             IsBusy = false;
             onArrived?.Invoke();
+        }
+
+        private void SpawnExhaustSmoke(Vector3 pos)
+        {
+            Shader shader = (_renderers != null && _renderers.Length > 0 && _renderers[0] != null)
+                ? _renderers[0].sharedMaterial.shader
+                : (Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+
+            var puff = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            puff.name = "ExhaustSmoke";
+            Destroy(puff.GetComponent<Collider>());
+            puff.transform.position = pos + new Vector3(Random.Range(-0.05f, 0.05f), 0f, Random.Range(-0.05f, 0.05f));
+            puff.transform.localScale = Vector3.one * 0.16f;
+            var r = puff.GetComponent<Renderer>();
+            if (shader != null) r.material = new Material(shader);
+            Color smokeCol = new Color(0.86f, 0.88f, 0.90f);
+            r.material.color = smokeCol;
+            if (r.material.HasProperty("_BaseColor")) r.material.SetColor("_BaseColor", smokeCol);
+            puff.AddComponent<SmokePuff>();
         }
 
         private IEnumerator UnlockHopRoutine()
@@ -319,8 +377,12 @@ namespace CarMatch.UnityView
             Destroy(gameObject);
         }
 
-        private static void SpawnMatchBurst(Vector3 center, Color color)
+        private void SpawnMatchBurst(Vector3 center, Color color)
         {
+            Shader shader = (_renderers != null && _renderers.Length > 0 && _renderers[0] != null)
+                ? _renderers[0].sharedMaterial.shader
+                : (Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
+
             for (int i = 0; i < 6; i++)
             {
                 float angle = i * Mathf.PI * 2f / 6f;
@@ -330,7 +392,11 @@ namespace CarMatch.UnityView
                 Destroy(p.GetComponent<Collider>());
                 p.transform.position = center;
                 p.transform.localScale = Vector3.one * 0.14f;
-                p.GetComponent<Renderer>().material.color = i % 2 == 0 ? color : Color.white;
+                var r = p.GetComponent<Renderer>();
+                if (shader != null) r.material = new Material(shader);
+                Color sc = i % 2 == 0 ? color : Color.white;
+                r.material.color = sc;
+                if (r.material.HasProperty("_BaseColor")) r.material.SetColor("_BaseColor", sc);
                 p.AddComponent<SparkParticle>().Launch(dir * 2.2f);
             }
         }
@@ -371,6 +437,20 @@ namespace CarMatch.UnityView
                 case CarColor.Orange: return new Color(0.96f, 0.49f, 0.14f);
                 default: return Color.gray;
             }
+        }
+    }
+
+    public class SmokePuff : MonoBehaviour
+    {
+        private float _life;
+
+        private void Update()
+        {
+            _life += Time.deltaTime / 0.42f;
+            if (_life >= 1f) { Destroy(gameObject); return; }
+            transform.position += new Vector3(0f, 0.45f * Time.deltaTime, 0f);
+            float s = Mathf.Lerp(0.14f, 0.28f, _life) * (1f - _life * 0.85f);
+            transform.localScale = Vector3.one * s;
         }
     }
 
